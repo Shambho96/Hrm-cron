@@ -64,18 +64,17 @@ def fetch_metrics_for_automation(
     cur.execute(
         """
         SELECT
-            DATE(fli.created_at) AS period,
-            COALESCE(SUM(CASE WHEN fli.category = 'ROOM_CHARGE' THEN fli.total_amount ELSE 0 END), 0) AS room_revenue,
-            COALESCE(SUM(CASE WHEN fli.category IN ('FB', 'POS', 'RESTAURANT') THEN fli.total_amount ELSE 0 END), 0) AS fb_revenue,
-            COALESCE(SUM(CASE WHEN fli.category NOT IN ('ROOM_CHARGE', 'FB', 'POS', 'RESTAURANT') THEN fli.total_amount ELSE 0 END), 0) AS other_revenue,
+            DATE(fli.posted_at) AS period,
+            COALESCE(SUM(CASE WHEN UPPER(fli.charge_category) = 'ROOM_CHARGE' THEN fli.total_amount ELSE 0 END), 0) AS room_revenue,
+            COALESCE(SUM(CASE WHEN UPPER(fli.charge_category) IN ('FOOD_BEVERAGE', 'FB', 'POS', 'RESTAURANT') THEN fli.total_amount ELSE 0 END), 0) AS fb_revenue,
+            COALESCE(SUM(CASE WHEN UPPER(fli.charge_category) NOT IN ('ROOM_CHARGE', 'FOOD_BEVERAGE', 'FB', 'POS', 'RESTAURANT') THEN fli.total_amount ELSE 0 END), 0) AS other_revenue,
             COALESCE(SUM(fli.tax_amount), 0) AS tax_collected,
             COALESCE(SUM(fli.total_amount), 0) AS total_revenue
         FROM folio_line_items fli
-        JOIN guest_folios gf ON gf.id = fli.folio_id
-        WHERE gf.client_id = %s
-          AND gf.outlet_id = %s
-          AND DATE(fli.created_at) BETWEEN %s AND %s
-        GROUP BY DATE(fli.created_at)
+        WHERE fli.client_id = %s
+          AND fli.outlet_id = %s
+          AND DATE(fli.posted_at) BETWEEN %s AND %s
+        GROUP BY DATE(fli.posted_at)
         ORDER BY period ASC
         """,
         (client_id, outlet_id, start_d, end_d),
@@ -86,16 +85,16 @@ def fetch_metrics_for_automation(
     cur.execute(
         """
         SELECT
-            DATE(fp.paid_at) AS period,
+            DATE(fp.payment_date) AS period,
             COALESCE(SUM(CASE WHEN UPPER(fp.payment_method) = 'CASH' THEN fp.amount ELSE 0 END), 0) AS cash_collected,
             COALESCE(SUM(CASE WHEN UPPER(fp.payment_method) = 'UPI' THEN fp.amount ELSE 0 END), 0) AS upi_collected,
             COALESCE(SUM(CASE WHEN UPPER(fp.payment_method) IN ('CARD', 'CREDIT_CARD', 'DEBIT_CARD') THEN fp.amount ELSE 0 END), 0) AS card_collected
         FROM folio_payments fp
-        JOIN guest_folios gf ON gf.id = fp.folio_id
-        WHERE gf.client_id = %s
-          AND gf.outlet_id = %s
-          AND DATE(fp.paid_at) BETWEEN %s AND %s
-        GROUP BY DATE(fp.paid_at)
+        WHERE fp.client_id = %s
+          AND fp.outlet_id = %s
+          AND fp.status = 'SUCCESS'
+          AND DATE(fp.payment_date) BETWEEN %s AND %s
+        GROUP BY DATE(fp.payment_date)
         """,
         (client_id, outlet_id, start_d, end_d),
     )
@@ -106,9 +105,9 @@ def fetch_metrics_for_automation(
         """
         SELECT
             d::date AS period,
-            COUNT(*) FILTER (WHERE r.check_in_date = d::date) AS arrivals_count,
-            COUNT(*) FILTER (WHERE r.check_out_date = d::date) AS departures_count,
-            COUNT(*) FILTER (WHERE r.check_in_date <= d::date AND r.check_out_date > d::date AND r.status NOT IN ('CANCELLED', 'NO_SHOW')) AS active_bookings
+            COUNT(*) FILTER (WHERE r.check_in_date = d::date AND r.status IN ('RESERVED', 'CHECKED_IN', 'CHECKED_OUT')) AS arrivals_count,
+            COUNT(*) FILTER (WHERE r.check_out_date = d::date AND r.status IN ('RESERVED', 'CHECKED_IN', 'CHECKED_OUT')) AS departures_count,
+            COUNT(*) FILTER (WHERE r.check_in_date <= d::date AND r.check_out_date > d::date AND r.status IN ('RESERVED', 'CHECKED_IN', 'CHECKED_OUT')) AS active_bookings
         FROM generate_series(%s::date, %s::date, '1 day'::interval) d
         LEFT JOIN reservations r
           ON r.client_id = %s AND r.outlet_id = %s
