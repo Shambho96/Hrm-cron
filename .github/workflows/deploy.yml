@@ -1,0 +1,50 @@
+name: HRM-Crons EC2 Deployment
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: hrm-crons-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Sync HRM-Crons to EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to EC2 via rsync
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+          rsync -avz --delete \
+            --exclude ".git" \
+            --exclude ".github" \
+            --exclude ".env" \
+            --exclude ".venv" \
+            --exclude "__pycache__" \
+            --exclude "*.pyc" \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            ./ "ubuntu@${EC2_HOST}:/opt/HRM-Crons/"
+
+          ssh -i ~/.ssh/deploy_key "ubuntu@${EC2_HOST}" \
+            "/opt/HRM-Crons/.venv/bin/pip install -q -r /opt/HRM-Crons/requirements.txt"
+
+      - name: Deployment summary
+        run: |
+          echo "### HRM-Crons Deployed to EC2" >> $GITHUB_STEP_SUMMARY
+          echo "- **Branch:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Path:** \`/opt/HRM-Crons\`" >> $GITHUB_STEP_SUMMARY
